@@ -48,3 +48,7 @@ android/app/build/
 dist-release/
 .tmp-bundle-check/
 .tmp-export-check/
+
+# internal AI agent files
+.claude/
+AGENTS.md
