@@ -32,6 +32,7 @@ import {
   Send,
   Share2,
   Shield,
+  SlidersHorizontal,
   Smartphone,
   StickyNote,
   X,
@@ -306,6 +307,76 @@ export function SettingsScreen() {
             />
           </View>
 
+          <View
+            style={[
+              styles.settingRow,
+              {
+                borderTopColor: palette.border,
+                borderTopWidth: 1,
+                borderBottomWidth: 0,
+              },
+            ]}
+          >
+            <View style={styles.rowLeft}>
+              <View style={styles.settingIconBadge}>
+                <SlidersHorizontal size={16} color={BRAND_COLORS.iconMonochrome} />
+              </View>
+              <View style={styles.rowText}>
+                <Text
+                  style={[
+                    styles.rowTitle,
+                    { color: palette.textPrimary, fontFamily: FONT_FAMILIES.sansSemiBold },
+                  ]}
+                >
+                  Track By
+                </Text>
+                <Text
+                  style={[
+                    styles.rowDesc,
+                    { color: palette.textMuted, fontFamily: FONT_FAMILIES.sansRegular },
+                  ]}
+                >
+                  Choose Semesters or individual Subjects
+                </Text>
+              </View>
+            </View>
+            <View
+              style={[
+                styles.trackModeToggle,
+                { backgroundColor: palette.control, borderColor: palette.border },
+              ]}
+            >
+              {(['semester', 'subject'] as const).map((mode) => {
+                const active = (settings.trackingMode ?? 'semester') === mode;
+                return (
+                  <Pressable
+                    key={mode}
+                    onPress={() => void saveSettingsPatch({ trackingMode: mode })}
+                    style={[
+                      styles.trackModePill,
+                      active && {
+                        backgroundColor: BRAND_COLORS.tintBg,
+                        borderColor: BRAND_COLORS.tintBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.trackModeText,
+                        {
+                          color: active ? BRAND_COLORS.bright : palette.textMuted,
+                          fontFamily: FONT_FAMILIES.sansSemiBold,
+                        },
+                      ]}
+                    >
+                      {mode === 'semester' ? 'Semesters' : 'Subjects'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
           <Pressable
             onPress={() => setShowSemesterPicker(true)}
             style={[styles.settingRow, { borderTopColor: palette.border, borderTopWidth: 1, borderBottomWidth: 0 }]}
@@ -510,7 +581,9 @@ export function SettingsScreen() {
           ) : null}
 
           <Text style={[styles.subLabel, { color: palette.textSecondary }]}>
-            Subjects to mark from notification actions (empty = all)
+            {settings.trackingMode !== 'subject'
+              ? 'Semesters to mark from notification actions (empty = all)'
+              : 'Subjects to mark from notification actions (empty = all)'}
           </Text>
           <View style={styles.chipsWrap}>
             {subjects.map((sub) => {
@@ -717,7 +790,7 @@ export function SettingsScreen() {
           </View>
 
           <Text style={[styles.subLabel, { color: palette.textSecondary, marginTop: 10 }]}>
-            Pinned subject
+            {settings.trackingMode !== 'subject' ? 'Pinned semester' : 'Pinned subject'}
           </Text>
           <View style={styles.chipsWrap}>
             {subjects.map((sub) => {
@@ -1214,6 +1287,24 @@ const styles = StyleSheet.create({
   rowDesc: {
     fontSize: 12,
     marginTop: 2,
+  },
+  trackModeToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    padding: 3,
+    gap: 3,
+  },
+  trackModePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  trackModeText: {
+    fontSize: 11.5,
   },
   secondaryBtn: {
     height: UI_METRICS.buttonHeight,

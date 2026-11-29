@@ -23,6 +23,7 @@ import {
   type ThemePalette,
 } from '../theme/tokens';
 import {
+  ArchivedSubjectError,
   AttendanceLockedError,
   bulkSetAllStatusForDate,
   bulkSetSubjectDatesStatus,
@@ -37,6 +38,7 @@ import {
   restoreSafetySnapshot,
   saveDateNote as dbSaveDateNote,
   saveSubject as dbSaveSubject,
+  setSubjectArchived,
   setSubjectDayStatus,
   updateAppSettings,
   upsertAttendanceRecord,
@@ -65,6 +67,8 @@ interface ShowToastOptions {
 interface AttendanceContextValue {
   ready: boolean;
   subjects: Subject[];
+  activeSubjects: Subject[];
+  archivedSubjects: Subject[];
   records: AttendanceRecord[];
   settings: AppSettings;
   snapshots: SafetySnapshot[];
@@ -92,6 +96,8 @@ interface AttendanceContextValue {
     scheduleDays?: number[];
   }) => Promise<Subject>;
   deleteSubject: (subjectId: string) => Promise<void>;
+  archiveSubject: (subjectId: string) => Promise<void>;
+  unarchiveSubject: (subjectId: string) => Promise<void>;
   reorderSubject: (subjectId: string, direction: 'up' | 'down') => Promise<void>;
   markDayStatus: (
     subjectId: string,
@@ -326,10 +332,22 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
 
   const palette = settings.darkMode ? DARK_PALETTE : LIGHT_PALETTE;
 
+  const activeSubjects = useMemo(
+    () => subjects.filter((s) => !s.archived),
+    [subjects]
+  );
+
+  const archivedSubjects = useMemo(
+    () => subjects.filter((s) => Boolean(s.archived)),
+    [subjects]
+  );
+
   const overallPercentage = useMemo(() => {
-    const st = computeAttendanceStats(records, 75);
+    const activeIds = new Set(activeSubjects.map((s) => s.id));
+    const activeRecs = records.filter((r) => activeIds.has(r.subjectId));
+    const st = computeAttendanceStats(activeRecs, 75);
     return st.percentage;
-  }, [records]);
+  }, [activeSubjects, records]);
 
   const saveSettingsPatch = useCallback(async (patch: Partial<AppSettings>) => {
     const updated = await updateAppSettings(patch);
@@ -386,6 +404,28 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
     [refreshAll, showToast]
   );
 
+  const archiveSubject = useCallback(
+    async (subjectId: string) => {
+      const target = subjects.find((s) => s.id === subjectId);
+      await setSubjectArchived(subjectId, true);
+      await refreshAll();
+      await refreshAllWidgets();
+      showToast(`Archived ${target?.name ?? 'semester'}`, 'info');
+    },
+    [subjects, refreshAll, showToast]
+  );
+
+  const unarchiveSubject = useCallback(
+    async (subjectId: string) => {
+      const target = subjects.find((s) => s.id === subjectId);
+      await setSubjectArchived(subjectId, false);
+      await refreshAll();
+      await refreshAllWidgets();
+      showToast(`Restored ${target?.name ?? 'semester'} to active`, 'success');
+    },
+    [subjects, refreshAll, showToast]
+  );
+
   const reorderSubject = useCallback(
     async (subjectId: string, direction: 'up' | 'down') => {
       await dbReorderSubject(subjectId, direction);
@@ -437,7 +477,7 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
         });
         return true;
       } catch (err) {
-        if (err instanceof AttendanceLockedError) {
+        if (err instanceof AttendanceLockedError || err instanceof ArchivedSubjectError) {
           showToast(err.message, 'error');
           return false;
         }
@@ -492,7 +532,7 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
         });
         return true;
       } catch (err) {
-        if (err instanceof AttendanceLockedError) {
+        if (err instanceof AttendanceLockedError || err instanceof ArchivedSubjectError) {
           showToast(err.message, 'error');
           return false;
         }
@@ -523,7 +563,7 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
         });
         return true;
       } catch (err) {
-        if (err instanceof AttendanceLockedError) {
+        if (err instanceof AttendanceLockedError || err instanceof ArchivedSubjectError) {
           showToast(err.message, 'error');
           return false;
         }
@@ -543,16 +583,20 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
         const snapshot = await bulkSetAllStatusForDate(date, status, reason);
         await refreshAll();
         await refreshAllWidgets();
-        showToast(`Marked all ${STATUS_META[status].label}`, {
-          tone: 'success',
-          undoLabel: 'Undo',
-          onUndo: async () => {
-            await restoreSnapshot(snapshot.id);
-          },
-        });
+        if (snapshot) {
+          showToast(`Marked all ${STATUS_META[status].label}`, {
+            tone: 'success',
+            undoLabel: 'Undo',
+            onUndo: async () => {
+              await restoreSnapshot(snapshot.id);
+            },
+          });
+        } else {
+          showToast(`Marked all ${STATUS_META[status].label}`, 'success');
+        }
         return true;
       } catch (err) {
-        if (err instanceof AttendanceLockedError) {
+        if (err instanceof AttendanceLockedError || err instanceof ArchivedSubjectError) {
           showToast(err.message, 'error');
           return false;
         }
@@ -592,7 +636,7 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
         });
         return true;
       } catch (err) {
-        if (err instanceof AttendanceLockedError) {
+        if (err instanceof AttendanceLockedError || err instanceof ArchivedSubjectError) {
           showToast(err.message, 'error');
           return false;
         }
@@ -618,6 +662,8 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
     () => ({
       ready,
       subjects,
+      activeSubjects,
+      archivedSubjects,
       records,
       settings,
       snapshots,
@@ -635,6 +681,8 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
       saveSettingsPatch,
       saveSubject,
       deleteSubject,
+      archiveSubject,
+      unarchiveSubject,
       reorderSubject,
       markDayStatus,
       saveFullRecord,
@@ -654,6 +702,8 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
     [
       ready,
       subjects,
+      activeSubjects,
+      archivedSubjects,
       records,
       settings,
       snapshots,
@@ -669,6 +719,8 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
       saveSettingsPatch,
       saveSubject,
       deleteSubject,
+      archiveSubject,
+      unarchiveSubject,
       reorderSubject,
       markDayStatus,
       saveFullRecord,

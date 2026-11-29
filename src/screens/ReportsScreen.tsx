@@ -35,7 +35,8 @@ import { AmbientCanvas, MinimalMenuIcon } from '../components/AmbientCanvas';
 
 export function ReportsScreen() {
   const drawerNav = useNavigation<DrawerNavigationProp<RootDrawerParamList>>();
-  const { subjects, records, palette, showToast } = useAttendance();
+  const { subjects, records, settings, palette, showToast } = useAttendance();
+  const isSemesterMode = settings.trackingMode !== 'subject';
 
   const [subjectId, setSubjectId] = useState<string | 'all'>('all');
   const [scope, setScope] = useState<ReportScope>('this_month');
@@ -110,7 +111,7 @@ export function ReportsScreen() {
             { color: palette.textPrimary, fontFamily: FONT_FAMILIES.sansBold },
           ]}
         >
-          Reports (PDF & Excel)
+          Reports (PDF & CSV)
         </Text>
       </View>
 
@@ -126,7 +127,7 @@ export function ReportsScreen() {
           ]}
         >
           <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
-            Subject filter
+            {isSemesterMode ? 'Semester filter' : 'Subject filter'}
           </Text>
           <View style={styles.chipsWrap}>
             <Pressable
@@ -156,7 +157,7 @@ export function ReportsScreen() {
                   },
                 ]}
               >
-                All Subjects
+                {isSemesterMode ? 'All Semesters' : 'All Subjects'}
               </Text>
             </Pressable>
 
@@ -188,7 +189,7 @@ export function ReportsScreen() {
                       },
                     ]}
                   >
-                    {sub.name}
+                    {sub.archived ? `${sub.name} (Archived)` : sub.name}
                   </Text>
                 </Pressable>
               );
@@ -336,7 +337,7 @@ export function ReportsScreen() {
               ]}
             >
               <Text style={[styles.statLabel, { color: palette.textSecondary }]}>
-                OT Hours
+                Holidays
               </Text>
               <Text
                 style={[
@@ -345,7 +346,7 @@ export function ReportsScreen() {
                   { color: palette.textPrimary },
                 ]}
               >
-                {stats.overtimeHours}h
+                {stats.holiday}
               </Text>
             </View>
           </View>
@@ -398,7 +399,7 @@ export function ReportsScreen() {
             <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>
               {busy === 'csv'
                 ? 'Generating Spreadsheet...'
-                : 'Export Excel / CSV (.csv)'}
+                : 'Export CSV Spreadsheet (.csv)'}
             </Text>
           </Pressable>
         </View>

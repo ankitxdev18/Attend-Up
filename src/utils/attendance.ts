@@ -164,14 +164,13 @@ export function computeAttendanceStats(
   if (totalCounted > 0) {
     if (percentage < target) {
       if (targetRatio >= 1) {
-        predictorLine = 'Warning · Attend every class for 100%';
+        predictorLine = 'Attend every class for 100%';
       } else {
         neededForTarget = Math.max(
           1,
           Math.ceil((targetRatio * totalCounted - attendedUnits) / (1 - targetRatio))
         );
-        const clsWord = neededForTarget === 1 ? 'class' : 'classes';
-        predictorLine = `Warning · Attend next ${neededForTarget} ${clsWord} straight for ${target}%`;
+        predictorLine = `Attend ${neededForTarget} more for ${target}%`;
       }
     } else {
       safeToBunk = Math.max(
@@ -328,6 +327,182 @@ export function computeMonthlyBreakdown(
       label: formatMonthLabel(monthKey),
       stats: computeAttendanceStats(grouped.get(monthKey) ?? [], targetPercentage),
     }));
+}
+
+export interface MonthlyInsights {
+  monthKey: string;
+  monthLabel: string;
+  shortMonthName: string;
+  present: number;
+  absent: number;
+  halfDays: number;
+  holidays: number;
+  totalConducted: number;
+  percentage: number;
+  formattedPercent: string;
+  meetsTarget: boolean;
+  prevMonthPct: number | null;
+  delta: number | null;
+  deltaLabel: string | null;
+  bestStreak: number;
+  weakestWeekday: { day: string; absences: number } | null;
+  insights: string[];
+}
+
+const WEEKDAY_PLURAL_NAMES: Record<number, string> = {
+  1: 'Mondays',
+  2: 'Tuesdays',
+  3: 'Wednesdays',
+  4: 'Thursdays',
+  5: 'Fridays',
+  6: 'Saturdays',
+};
+
+/**
+ * Computes deterministic monthly analytics, MoM trend, best streak,
+ * weakest weekday, and plain-English auto-insights for a given month.
+ */
+export function computeMonthlyInsights(
+  records: AttendanceRecord[],
+  year: number,
+  month: number,
+  targetPercent: number
+): MonthlyInsights {
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const monthLabel = formatMonthLabel(monthKey, true);
+  const shortMonthName = new Date(year, month, 1).toLocaleDateString('en-US', {
+    month: 'short',
+  });
+  const fullMonthName = new Date(year, month, 1).toLocaleDateString('en-US', {
+    month: 'long',
+  });
+
+  const monthRecords = records
+    .filter((r) => r.date.startsWith(monthKey))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const stats = computeAttendanceStats(monthRecords, targetPercent);
+  const totalConducted = stats.totalCounted;
+  const meetsTarget = totalConducted > 0 && stats.percentage >= targetPercent;
+
+  // Month-over-Month delta
+  const prevMonthKey = shiftMonthKey(monthKey, -1);
+  const prevRecords = records.filter((r) => r.date.startsWith(prevMonthKey));
+  const prevStats = computeAttendanceStats(prevRecords, targetPercent);
+  const prevPresent = prevStats.present + prevStats.halfDays;
+  let prevMonthPct: number | null = null;
+  let delta: number | null = null;
+  let deltaLabel: string | null = null;
+
+  if (prevStats.totalCounted >= 1) {
+    prevMonthPct = prevStats.percentage;
+    if (prevPresent > 0) {
+      delta = Math.round((stats.percentage - prevMonthPct) * 10) / 10;
+      deltaLabel = `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}%`;
+    }
+  }
+
+  // Monthly best streak (skip holidays/unmarked without breaking unless absent)
+  let bestStreak = 0;
+  let currentRun = 0;
+  for (const r of monthRecords) {
+    if (r.status === 'present' || r.status === 'half_day') {
+      currentRun += 1;
+      if (currentRun > bestStreak) bestStreak = currentRun;
+    } else if (r.status === 'absent') {
+      currentRun = 0;
+    }
+  }
+
+  // Weakest weekday detection (Mon-Sat, >= 2 absences)
+  const weekdayAbsences = new Map<number, number>();
+  for (const r of monthRecords) {
+    if (r.status === 'absent') {
+      const dow = parseDateISO(r.date).getDay();
+      if (dow >= 1 && dow <= 6) {
+        weekdayAbsences.set(dow, (weekdayAbsences.get(dow) ?? 0) + 1);
+      }
+    }
+  }
+  let weakestWeekday: { day: string; absences: number } | null = null;
+  let maxAbs = 1;
+  for (const [dow, count] of weekdayAbsences.entries()) {
+    if (count > maxAbs) {
+      maxAbs = count;
+      weakestWeekday = { day: WEEKDAY_PLURAL_NAMES[dow] ?? 'Weekdays', absences: count };
+    }
+  }
+
+  // Plain-English auto-insights
+  const insights: string[] = [];
+  if (totalConducted === 0) {
+    insights.push(`No classes logged in ${fullMonthName} yet.`);
+  } else {
+    if (meetsTarget) {
+      const buffer = Math.round((stats.percentage - targetPercent) * 10) / 10;
+      insights.push(
+        `Milestone Hit · Cleared ${targetPercent}% monthly target (+${buffer.toFixed(1)}% buffer)`
+      );
+    } else if (targetPercent >= 100) {
+      insights.push(`Missed Monthly Target · 100% requires zero absences`);
+    } else {
+      const needed = stats.neededForTarget;
+      const clsWord = needed === 1 ? 'class' : 'classes';
+      insights.push(
+        `Missed Monthly Target · ${needed} more attended ${clsWord} would have hit ${targetPercent}%`
+      );
+    }
+
+    if (prevStats.totalCounted >= 1) {
+      const prevFullMonth = new Date(year, month - 1, 1).toLocaleDateString('en-US', {
+        month: 'long',
+      });
+      if (prevPresent === 0) {
+        insights.push(`vs ${prevFullMonth}: 0 attended (${prevStats.absent}A)`);
+      } else if (prevMonthPct !== null && delta !== null && deltaLabel !== null) {
+        insights.push(
+          `${delta >= 0 ? 'Up' : 'Down'} ${deltaLabel} compared to ${prevFullMonth} (${prevMonthPct.toFixed(1)}%)`
+        );
+      }
+    } else {
+      insights.push('First active month');
+    }
+
+    const patternParts: string[] = [];
+    if (bestStreak > 0) {
+      patternParts.push(
+        `Best run: ${bestStreak} consecutive ${bestStreak === 1 ? 'class' : 'classes'}`
+      );
+    }
+    if (weakestWeekday) {
+      patternParts.push(
+        `Most absences on ${weakestWeekday.day} (${weakestWeekday.absences}A)`
+      );
+    }
+    if (patternParts.length > 0) {
+      insights.push(patternParts.join(' · '));
+    }
+  }
+
+  return {
+    monthKey,
+    monthLabel,
+    shortMonthName,
+    present: stats.present,
+    absent: stats.absent,
+    halfDays: stats.halfDays,
+    holidays: stats.holiday,
+    totalConducted,
+    percentage: stats.percentage,
+    formattedPercent: formatPercent(stats.percentage),
+    meetsTarget,
+    prevMonthPct,
+    delta,
+    deltaLabel,
+    bestStreak,
+    weakestWeekday,
+    insights,
+  };
 }
 
 export function generateSubjectId(name: string): string {

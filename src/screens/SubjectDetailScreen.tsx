@@ -28,6 +28,7 @@ import Animated, {
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import {
+  Archive,
   ArrowLeft,
   ArrowRight,
   CalendarDays,
@@ -51,6 +52,7 @@ import { useAttendance } from '../context/AttendanceContext';
 import {
   computeAttendanceStats,
   computeMonthlyBreakdown,
+  computeMonthlyInsights,
   computeStreak,
   formatDateISO,
   formatDisplayDate,
@@ -61,6 +63,7 @@ import {
   getLast12WeeksGrid,
   getMonthGrid,
   parseMonthKey,
+  parseDateISO,
   shiftMonthKey,
   STATUS_META,
 } from '../utils/attendance';
@@ -118,9 +121,9 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
   onSelectDay,
   onLongPressDay,
 }: CalendarDayCellProps) {
-  const outerBorderColor = isSelected ? 'transparent' : tileBorder;
-  const outerBorderWidth = isSelected ? 0 : 1;
-  const outerBg = isSelected ? 'transparent' : tileBg;
+  const outerBorderColor = isSelected || isToday ? 'transparent' : tileBorder;
+  const outerBorderWidth = isSelected || isToday ? 0 : 1;
+  const outerBg = isSelected || isToday ? 'transparent' : tileBg;
 
   return (
     <View style={styles.dayCellSlot}>
@@ -245,7 +248,11 @@ export function SubjectDetailScreen() {
     [subjects, route.params.subjectId]
   );
 
-  const [monthKey, setMonthKey] = useState(() => formatMonthKey(new Date()));
+  const [monthKey, setMonthKey] = useState(() =>
+    route.params.initialDate
+      ? route.params.initialDate.slice(0, 7)
+      : formatMonthKey(new Date())
+  );
   const [viewMode, setViewMode] = useState<'calendar' | 'heatmap'>('calendar');
   const [analyticsScope, setAnalyticsScope] = useState<'all' | 'month'>('all');
   const [moreInfoOpen, setMoreInfoOpen] = useState(false);
@@ -265,7 +272,9 @@ export function SubjectDetailScreen() {
 
   const translateX = useSharedValue(0);
   const todayISO = formatDateISO(new Date());
-  const [selectedDate, setSelectedDate] = useState<string | null>(todayISO);
+  const [selectedDate, setSelectedDate] = useState<string | null>(
+    route.params.initialDate ?? todayISO
+  );
   const [gridSize, setGridSize] = useState({ width: 0, height: 0 });
   const [inlineNoteDraft, setInlineNoteDraft] = useState<string | null>(null);
   const [savingInlineNote, setSavingInlineNote] = useState(false);
@@ -304,13 +313,27 @@ export function SubjectDetailScreen() {
     return map;
   }, [subjectRecords]);
 
+  const isArchived = Boolean(subject?.archived);
   const isSelectedFuture = Boolean(selectedDate && selectedDate > todayISO);
+  const isActionDisabled = isSelectedFuture || isArchived;
+  const isSelectedAutoSunday = Boolean(
+    selectedDate &&
+      subject?.autoMarkSundays &&
+      parseDateISO(selectedDate).getDay() === 0 &&
+      !recordMap.get(selectedDate)?.status
+  );
 
   const inlineNote =
     inlineNoteDraft ?? (selectedDate ? recordMap.get(selectedDate)?.note ?? '' : '');
 
   const handleSaveInlineNote = useCallback(async () => {
-    if (!subjectId || !selectedDate || selectedDate > todayISO || savingInlineNote) {
+    if (
+      !subjectId ||
+      !selectedDate ||
+      selectedDate > todayISO ||
+      isArchived ||
+      savingInlineNote
+    ) {
       return;
     }
     if (inlineNote.length > 300) {
@@ -332,6 +355,7 @@ export function SubjectDetailScreen() {
     subjectId,
     selectedDate,
     todayISO,
+    isArchived,
     savingInlineNote,
     inlineNote,
     saveDateNote,
@@ -479,6 +503,21 @@ export function SubjectDetailScreen() {
   const monthlyBreakdown = useMemo(
     () => computeMonthlyBreakdown(subjectRecords, subject?.targetPercentage ?? 75),
     [subjectRecords, subject?.targetPercentage]
+  );
+
+  const monthlyInsights = useMemo(() => {
+    const { year, monthIndex } = parseMonthKey(monthKey);
+    return computeMonthlyInsights(
+      subjectRecords,
+      year,
+      monthIndex,
+      subject?.targetPercentage ?? 75
+    );
+  }, [subjectRecords, monthKey, subject?.targetPercentage]);
+
+  const recentMonthsHistory = useMemo(
+    () => [...monthlyBreakdown].slice(0, 6).reverse(),
+    [monthlyBreakdown]
   );
 
   const savedNotes = useMemo(() => {
@@ -717,6 +756,21 @@ export function SubjectDetailScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.flex1}
         >
+        {isArchived ? (
+          <View style={styles.archivedBannerWrap}>
+            <LiquidGlassCard borderRadius={999} style={styles.archivedBannerPill}>
+              <Archive size={14} color="#94A3B8" />
+              <Text
+                style={[
+                  styles.archivedBannerText,
+                  { color: palette.textSecondary, fontFamily: FONT_FAMILIES.sansSemiBold },
+                ]}
+              >
+                Archived · Read-Only History
+              </Text>
+            </LiquidGlassCard>
+          </View>
+        ) : null}
         <ScrollView
           ref={scrollRef}
           style={styles.flex1}
@@ -775,7 +829,8 @@ export function SubjectDetailScreen() {
             </Pressable>
           </View>
 
-          {/* Balanced 3-Column Action Row */}
+          {/* Balanced 3-Column Action Row (hidden in Read-Only Archive mode) */}
+          {!isArchived ? (
           <View style={styles.quickOpsGrid}>
             <Pressable
               onPress={handleQuickTodayToggle}
@@ -880,6 +935,7 @@ export function SubjectDetailScreen() {
               </Text>
             </Pressable>
           </View>
+          ) : null}
 
           {/* Segmented View Toggle: Calendar | Heatmap */}
           <View
@@ -1229,133 +1285,162 @@ export function SubjectDetailScreen() {
                       },
                     ]}
                   >
-                    {isSelectedFuture
-                      ? 'Future date — upcoming days cannot be marked'
-                      : 'Tap status below · Long-press date for details'}
+                    {isArchived
+                      ? 'Archived semester — read-only history'
+                      : isSelectedFuture
+                        ? 'Future date — upcoming days cannot be marked'
+                        : isSelectedAutoSunday
+                          ? 'Sunday Auto-Holiday · Tap a status below to override'
+                          : 'Tap status below · Long-press date for details'}
                   </Text>
                 </View>
 
-                <TactilePressable
-                  disabled={isSelectedFuture}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Clear status for ${selectedDate}`}
-                  onPress={() => {
-                    void markDayStatus(subject.id, selectedDate, null);
-                  }}
-                  style={[
-                    styles.clearPillBtn,
-                    {
-                      backgroundColor: palette.control,
-                      borderColor: palette.border,
-                      opacity: isSelectedFuture ? 0.38 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.clearPillText,
-                      { color: palette.textMuted, fontFamily: FONT_FAMILIES.sansSemiBold },
-                    ]}
-                  >
-                    Clear
-                  </Text>
-                </TactilePressable>
-              </View>
-
-              <View style={styles.dateActionGrid}>
-                {(
-                  [
-                    { label: 'Present', status: 'present' as const, color: '#34D399', bg: 'rgba(16, 185, 129, 0.16)', border: 'rgba(16, 185, 129, 0.35)' },
-                    { label: 'Absent', status: 'absent' as const, color: '#F87171', bg: 'rgba(248, 113, 113, 0.16)', border: 'rgba(248, 113, 113, 0.35)' },
-                    { label: 'Half Day', status: 'half_day' as const, color: '#FBBF24', bg: 'rgba(251, 191, 36, 0.16)', border: 'rgba(251, 191, 36, 0.35)' },
-                    { label: 'Holiday', status: 'holiday' as const, color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.24)' },
-                  ] as const
-                ).map((btn) => (
+                {!isArchived ? (
                   <TactilePressable
-                    key={btn.status}
-                    disabled={isSelectedFuture}
+                    disabled={isActionDisabled}
                     accessibilityRole="button"
-                    accessibilityLabel={`Mark ${selectedDate} ${btn.label}`}
+                    accessibilityLabel={`Clear status for ${selectedDate}`}
                     onPress={() => {
-                      void markDayStatus(subject.id, selectedDate, btn.status);
+                      void markDayStatus(subject.id, selectedDate, null);
                     }}
                     style={[
-                      styles.dateActionBtn,
+                      styles.clearPillBtn,
                       {
-                        backgroundColor: btn.bg,
-                        borderColor: btn.border,
-                        opacity: isSelectedFuture ? 0.45 : 1,
+                        backgroundColor: palette.control,
+                        borderColor: palette.border,
+                        opacity: isActionDisabled ? 0.38 : 1,
                       },
                     ]}
                   >
                     <Text
                       numberOfLines={1}
                       style={[
-                        styles.dateActionBtnText,
-                        { color: btn.color, fontFamily: FONT_FAMILIES.sansBold },
+                        styles.clearPillText,
+                        { color: palette.textMuted, fontFamily: FONT_FAMILIES.sansSemiBold },
                       ]}
                     >
-                      {btn.label}
+                      Clear
                     </Text>
                   </TactilePressable>
-                ))}
+                ) : null}
               </View>
 
-              {/* Inline Note Editor for Selected Date */}
-              <View
-                style={[
-                  styles.inlineNoteRow,
-                  { opacity: isSelectedFuture ? 0.45 : 1 },
-                ]}
-              >
-                <TextInput
-                  editable={!isSelectedFuture}
-                  value={inlineNote}
-                  onChangeText={setInlineNoteDraft}
-                  maxLength={300}
-                  placeholder={
-                    isSelectedFuture
-                      ? 'Notes disabled for future dates'
-                      : 'Add note for selected date...'
-                  }
-                  placeholderTextColor={palette.textMuted}
-                  returnKeyType="done"
-                  onSubmitEditing={() => void handleSaveInlineNote()}
-                  style={[
-                    styles.inlineNoteInput,
-                    {
-                      backgroundColor: palette.control,
-                      borderColor: palette.border,
-                      color: palette.textPrimary,
-                      fontFamily: FONT_FAMILIES.sansRegular,
-                    },
-                  ]}
-                />
-                <TactilePressable
-                  onPress={() => void handleSaveInlineNote()}
-                  disabled={savingInlineNote || isSelectedFuture}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Save note for ${selectedDate}`}
-                  style={[
-                    styles.inlineNoteSaveBtn,
-                    {
-                      backgroundColor: BRAND_COLORS.primary,
-                      opacity: savingInlineNote || isSelectedFuture ? 0.6 : 1,
-                    },
-                  ]}
-                >
-                  <Check size={15} color="#050608" strokeWidth={2.5} />
-                  <Text
+              {!isArchived ? (
+                <>
+                  <View style={styles.dateActionGrid}>
+                    {(
+                      [
+                        { label: 'Present', status: 'present' as const, color: '#34D399', bg: 'rgba(16, 185, 129, 0.16)', border: 'rgba(16, 185, 129, 0.35)' },
+                        { label: 'Absent', status: 'absent' as const, color: '#F87171', bg: 'rgba(248, 113, 113, 0.16)', border: 'rgba(248, 113, 113, 0.35)' },
+                        { label: 'Half Day', status: 'half_day' as const, color: '#FBBF24', bg: 'rgba(251, 191, 36, 0.16)', border: 'rgba(251, 191, 36, 0.35)' },
+                        { label: 'Holiday', status: 'holiday' as const, color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.24)' },
+                      ] as const
+                    ).map((btn) => (
+                      <TactilePressable
+                        key={btn.status}
+                        disabled={isActionDisabled}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Mark ${selectedDate} ${btn.label}`}
+                        onPress={() => {
+                          void markDayStatus(subject.id, selectedDate, btn.status);
+                        }}
+                        style={[
+                          styles.dateActionBtn,
+                          {
+                            backgroundColor: btn.bg,
+                            borderColor: btn.border,
+                            opacity: isActionDisabled ? 0.45 : 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.dateActionBtnText,
+                            { color: btn.color, fontFamily: FONT_FAMILIES.sansBold },
+                          ]}
+                        >
+                          {btn.label}
+                        </Text>
+                      </TactilePressable>
+                    ))}
+                  </View>
+
+                  {/* Inline Note Editor for Selected Date */}
+                  <View
                     style={[
-                      styles.inlineNoteSaveText,
-                      { fontFamily: FONT_FAMILIES.sansBold },
+                      styles.inlineNoteRow,
+                      { opacity: isActionDisabled ? 0.45 : 1 },
                     ]}
                   >
-                    {savingInlineNote ? 'Saving' : 'Save Note'}
+                    <TextInput
+                      editable={!isActionDisabled}
+                      value={inlineNote}
+                      onChangeText={setInlineNoteDraft}
+                      maxLength={300}
+                      placeholder={
+                        isSelectedFuture
+                          ? 'Notes disabled for future dates'
+                          : 'Add note for selected date...'
+                      }
+                      placeholderTextColor={palette.textMuted}
+                      returnKeyType="done"
+                      onSubmitEditing={() => void handleSaveInlineNote()}
+                      style={[
+                        styles.inlineNoteInput,
+                        {
+                          backgroundColor: palette.control,
+                          borderColor: palette.border,
+                          color: palette.textPrimary,
+                          fontFamily: FONT_FAMILIES.sansRegular,
+                        },
+                      ]}
+                    />
+                    <TactilePressable
+                      onPress={() => void handleSaveInlineNote()}
+                      disabled={savingInlineNote || isActionDisabled}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Save note for ${selectedDate}`}
+                      style={[
+                        styles.inlineNoteSaveBtn,
+                        {
+                          backgroundColor: BRAND_COLORS.primary,
+                          opacity: savingInlineNote || isActionDisabled ? 0.6 : 1,
+                        },
+                      ]}
+                    >
+                      <Check size={15} color="#050608" strokeWidth={2.5} />
+                      <Text
+                        style={[
+                          styles.inlineNoteSaveText,
+                          { fontFamily: FONT_FAMILIES.sansBold },
+                        ]}
+                      >
+                        {savingInlineNote ? 'Saving' : 'Save Note'}
+                      </Text>
+                    </TactilePressable>
+                  </View>
+                </>
+              ) : (
+                <View
+                  style={[
+                    styles.archivedNoteReadBox,
+                    { backgroundColor: palette.control, borderColor: palette.border },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.archivedNoteReadText,
+                      {
+                        color: inlineNote.trim() ? palette.textPrimary : palette.textMuted,
+                        fontFamily: FONT_FAMILIES.sansRegular,
+                      },
+                    ]}
+                  >
+                    {inlineNote.trim() || 'No note saved for this date.'}
                   </Text>
-                </TactilePressable>
-              </View>
+                </View>
+              )}
             </LiquidGlassCard>
           ) : null}
 
@@ -1558,64 +1643,29 @@ export function SubjectDetailScreen() {
                     { color: palette.textSecondary, fontFamily: FONT_FAMILIES.sansSemiBold },
                   ]}
                 >
-                  OT Hours
+                  Safe Bunks
                 </Text>
                 <Text
                   style={[
                     styles.statValue,
                     TABULAR_NUMS,
-                    { color: palette.textPrimary, fontFamily: FONT_FAMILIES.monoBold },
+                    {
+                      color:
+                        stats.totalCounted === 0
+                          ? palette.textMuted
+                          : stats.safeToBunk > 0
+                            ? BRAND_COLORS.bright
+                            : isOnTrack
+                              ? '#FBBF24'
+                              : SEMANTIC_COLORS.absent,
+                      fontFamily: FONT_FAMILIES.monoBold,
+                    },
                   ]}
                 >
-                  {stats.overtimeHours}h
+                  {stats.safeToBunk}
                 </Text>
               </View>
             </View>
-
-            {/* Spacious Simulator Preview Card */}
-            <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setSimPresent(0);
-                setSimAbsent(0);
-                setSimOpen(true);
-              }}
-              style={[
-                styles.simPreviewCard,
-                {
-                  backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                  borderColor: 'rgba(16, 185, 129, 0.30)',
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.simPreviewIconWrap,
-                  { backgroundColor: 'rgba(16, 185, 129, 0.20)' },
-                ]}
-              >
-                <Target size={18} color={BRAND_COLORS.emerald} />
-              </View>
-              <View style={styles.simPreviewTextWrap}>
-                <Text
-                  style={[
-                    styles.simPreviewTitle,
-                    { color: BRAND_COLORS.emeraldText, fontFamily: FONT_FAMILIES.sansBold },
-                  ]}
-                >
-                  What-If Bunk & Attendance Simulator
-                </Text>
-                <Text
-                  style={[
-                    styles.simPreviewSub,
-                    { color: palette.textSecondary, fontFamily: FONT_FAMILIES.sansMedium },
-                  ]}
-                >
-                  Simulate upcoming classes before taking leave
-                </Text>
-              </View>
-              <ArrowRight size={18} color={BRAND_COLORS.emeraldText} />
-            </Pressable>
 
             {/* Expandable More Info */}
             <Pressable
@@ -1806,6 +1856,305 @@ export function SubjectDetailScreen() {
               </View>
             ) : null}
           </View>
+
+          {/* Standalone Monthly Target Milestone & Auto-Insights Card */}
+          <LiquidGlassCard borderRadius={22} style={styles.milestoneCard}>
+            <View style={styles.milestoneHeaderRow}>
+              <Text
+                style={[
+                  styles.milestoneMonthLabel,
+                  TABULAR_NUMS,
+                  { color: palette.textSecondary, fontFamily: FONT_FAMILIES.sansBold },
+                ]}
+              >
+                {monthlyInsights.monthLabel.toUpperCase()} · MONTHLY MILESTONE
+              </Text>
+              <View
+                style={[
+                  styles.milestoneStatusPill,
+                  {
+                    backgroundColor:
+                      monthlyInsights.totalConducted === 0
+                        ? 'rgba(148, 163, 184, 0.14)'
+                        : monthlyInsights.meetsTarget
+                          ? 'rgba(16, 185, 129, 0.16)'
+                          : 'rgba(248, 113, 113, 0.16)',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.milestoneStatusText,
+                    {
+                      color:
+                        monthlyInsights.totalConducted === 0
+                          ? '#94A3B8'
+                          : monthlyInsights.meetsTarget
+                            ? '#34D399'
+                            : '#F87171',
+                      fontFamily: FONT_FAMILIES.sansBold,
+                    },
+                  ]}
+                >
+                  {monthlyInsights.totalConducted === 0
+                    ? 'No Data'
+                    : monthlyInsights.meetsTarget
+                      ? 'Target Met ✓'
+                      : 'Below Target'}
+                </Text>
+              </View>
+            </View>
+
+            {/* Milestone Progress Bar with Target Marker */}
+            <View style={styles.milestoneBarTrack}>
+              <View
+                style={[
+                  styles.milestoneBarFill,
+                  {
+                    width: `${Math.min(100, Math.max(0, monthlyInsights.percentage))}%`,
+                    backgroundColor:
+                      monthlyInsights.totalConducted === 0
+                        ? '#475569'
+                        : monthlyInsights.meetsTarget
+                          ? '#34D399'
+                          : '#F87171',
+                  },
+                ]}
+              />
+              <View
+                style={[
+                  styles.milestoneTargetMarker,
+                  {
+                    left: `${Math.min(98, Math.max(2, subject.targetPercentage))}%`,
+                  },
+                ]}
+              />
+            </View>
+
+            {analyticsScope === 'all' && allTimeStats.totalCounted > 0 ? (
+              <Text
+                style={[
+                  styles.cumulativeHelperText,
+                  TABULAR_NUMS,
+                  { color: palette.textMuted, fontFamily: FONT_FAMILIES.sansMedium },
+                ]}
+              >
+                Overall cumulative: {allTimeStats.percentage.toFixed(1)}% across all months
+              </Text>
+            ) : null}
+
+            {/* 3-Column Compact KPI Strip */}
+            <View style={styles.milestoneKpiRow}>
+              <View style={styles.milestoneKpiCell}>
+                <Text style={[styles.milestoneKpiLabel, { color: palette.textMuted }]}>
+                  Month %
+                </Text>
+                <View style={styles.milestoneKpiValRow}>
+                  <Text
+                    style={[
+                      styles.milestoneKpiVal,
+                      TABULAR_NUMS,
+                      { color: palette.textPrimary, fontFamily: FONT_FAMILIES.monoBold },
+                    ]}
+                  >
+                    {monthlyInsights.totalConducted > 0
+                      ? `${monthlyInsights.percentage.toFixed(1)}%`
+                      : '—'}
+                  </Text>
+                  {monthlyInsights.deltaLabel && monthlyInsights.delta !== null ? (
+                    <Text
+                      style={[
+                        styles.milestoneDeltaText,
+                        TABULAR_NUMS,
+                        {
+                          color: monthlyInsights.delta >= 0 ? '#34D399' : '#F87171',
+                          fontFamily: FONT_FAMILIES.monoBold,
+                        },
+                      ]}
+                    >
+                      {monthlyInsights.deltaLabel}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+
+              <View style={styles.milestoneKpiCell}>
+                <Text style={[styles.milestoneKpiLabel, { color: palette.textMuted }]}>
+                  Best Streak
+                </Text>
+                <Text
+                  style={[
+                    styles.milestoneKpiVal,
+                    TABULAR_NUMS,
+                    { color: BRAND_COLORS.bright, fontFamily: FONT_FAMILIES.monoBold },
+                  ]}
+                >
+                  {monthlyInsights.bestStreak}d
+                </Text>
+              </View>
+
+              <View style={styles.milestoneKpiCell}>
+                <Text style={[styles.milestoneKpiLabel, { color: palette.textMuted }]}>
+                  Record
+                </Text>
+                <Text
+                  style={[
+                    styles.milestoneKpiVal,
+                    TABULAR_NUMS,
+                    { color: palette.textPrimary, fontFamily: FONT_FAMILIES.monoBold },
+                  ]}
+                >
+                  {monthlyInsights.present}P · {monthlyInsights.absent}A
+                </Text>
+              </View>
+            </View>
+
+            {/* Auto-Insights Callout */}
+            <View
+              style={[
+                styles.insightsBox,
+                {
+                  backgroundColor:
+                    monthlyInsights.meetsTarget
+                      ? 'rgba(16, 185, 129, 0.08)'
+                      : isDark
+                        ? 'rgba(255, 255, 255, 0.03)'
+                        : palette.card,
+                  borderColor:
+                    monthlyInsights.meetsTarget
+                      ? 'rgba(52, 211, 153, 0.22)'
+                      : palette.border,
+                },
+              ]}
+            >
+              {monthlyInsights.insights.map((line, idx) => (
+                <View key={`ins-${idx}`} style={styles.insightLineRow}>
+                  <View
+                    style={[
+                      styles.insightDot,
+                      {
+                        backgroundColor:
+                          monthlyInsights.totalConducted === 0
+                            ? '#94A3B8'
+                            : monthlyInsights.meetsTarget
+                              ? '#34D399'
+                              : '#F87171',
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.insightLineText,
+                      {
+                        color: palette.textSecondary,
+                        fontFamily: FONT_FAMILIES.sansMedium,
+                      },
+                    ]}
+                  >
+                    {line}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            {/* Multi-Month History Strip */}
+            {recentMonthsHistory.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.historyStripScroll}
+              >
+                {recentMonthsHistory.map((row) => {
+                  const active = row.monthKey === monthKey;
+                  const shortMon = row.label.split(' ')[0] ?? row.monthKey;
+                  const zeroAttended =
+                    row.stats.totalCounted > 0 &&
+                    row.stats.present === 0 &&
+                    row.stats.halfDays === 0;
+                  return (
+                    <Pressable
+                      key={`hist-${row.monthKey}`}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setMonthKey(row.monthKey);
+                      }}
+                      style={[
+                        styles.historyPill,
+                        {
+                          backgroundColor: active
+                            ? BRAND_COLORS.tintBg
+                            : palette.control,
+                          borderColor: active
+                            ? BRAND_COLORS.tintBorder
+                            : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.historyPillText,
+                          TABULAR_NUMS,
+                          {
+                            color: active ? BRAND_COLORS.bright : palette.textSecondary,
+                            fontFamily: FONT_FAMILIES.monoMedium,
+                          },
+                        ]}
+                      >
+                        {zeroAttended
+                          ? `${shortMon} 0P · ${row.stats.absent}A`
+                          : `${shortMon} ${row.stats.percentage.toFixed(1)}%`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+          </LiquidGlassCard>
+
+          {/* Standalone What-If Simulator Preview Card */}
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setSimPresent(0);
+              setSimAbsent(0);
+              setSimOpen(true);
+            }}
+            style={[
+              styles.simPreviewCard,
+              {
+                backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                borderColor: 'rgba(16, 185, 129, 0.30)',
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.simPreviewIconWrap,
+                { backgroundColor: 'rgba(16, 185, 129, 0.20)' },
+              ]}
+            >
+              <Target size={18} color={BRAND_COLORS.emerald} />
+            </View>
+            <View style={styles.simPreviewTextWrap}>
+              <Text
+                style={[
+                  styles.simPreviewTitle,
+                  { color: BRAND_COLORS.emeraldText, fontFamily: FONT_FAMILIES.sansBold },
+                ]}
+              >
+                What-If Bunk & Attendance Simulator
+              </Text>
+              <Text
+                style={[
+                  styles.simPreviewSub,
+                  { color: palette.textSecondary, fontFamily: FONT_FAMILIES.sansMedium },
+                ]}
+              >
+                Simulate upcoming classes before taking leave
+              </Text>
+            </View>
+            <ArrowRight size={18} color={BRAND_COLORS.emeraldText} />
+          </Pressable>
         </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -2157,7 +2506,9 @@ export function SubjectDetailScreen() {
                     ? simDiffFromTarget >= 0.05
                       ? `Safe — you will still be ${simDiffFromTarget.toFixed(1)}% above your ${subject.targetPercentage}% target.`
                       : `On track — you will sit right at your ${subject.targetPercentage}% target.`
-                    : `Warning — you will drop below ${subject.targetPercentage}% and need ${simulatedStats.neededForTarget} extra ${simulatedStats.neededForTarget === 1 ? 'class' : 'classes'} to recover.`}
+                    : simPresent === 0 && simAbsent === 0
+                      ? `Currently below ${subject.targetPercentage}% — attend ${simulatedStats.neededForTarget} straight ${simulatedStats.neededForTarget === 1 ? 'class' : 'classes'} to recover.`
+                      : `Warning — you will drop below ${subject.targetPercentage}% and need ${simulatedStats.neededForTarget} extra ${simulatedStats.neededForTarget === 1 ? 'class' : 'classes'} to recover.`}
               </Text>
             </View>
 
@@ -2281,7 +2632,15 @@ export function SubjectDetailScreen() {
               <Pressable
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  setSimPresent((v) => Math.min(50, v + 5));
+                  if (
+                    allTimeStats.totalCounted > 0 &&
+                    allTimeStats.percentage < subject.targetPercentage
+                  ) {
+                    setSimPresent(allTimeStats.neededForTarget);
+                    setSimAbsent(0);
+                  } else {
+                    setSimPresent((v) => Math.min(50, v + 5));
+                  }
                 }}
                 style={[
                   styles.presetChip,
@@ -2289,7 +2648,10 @@ export function SubjectDetailScreen() {
                 ]}
               >
                 <Text style={[styles.presetText, { color: BRAND_COLORS.emeraldText }]}>
-                  Attend next 5
+                  {allTimeStats.totalCounted > 0 &&
+                  allTimeStats.percentage < subject.targetPercentage
+                    ? `Attend ${allTimeStats.neededForTarget} (Hit ${subject.targetPercentage}%)`
+                    : 'Attend next 5'}
                 </Text>
               </Pressable>
               <Pressable
@@ -2683,9 +3045,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   simPreviewCard: {
-    marginTop: 12,
     padding: 16,
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
@@ -3096,5 +3457,136 @@ const styles = StyleSheet.create({
     color: '#050608',
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  archivedBannerWrap: {
+    paddingHorizontal: 16,
+    marginBottom: 8,
+  },
+  archivedBannerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderWidth: 1,
+  },
+  archivedBannerText: {
+    fontSize: 12.5,
+  },
+  archivedNoteReadBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  archivedNoteReadText: {
+    fontSize: 13,
+  },
+  milestoneCard: {
+    padding: 15,
+    borderWidth: 1,
+    gap: 10,
+  },
+  cumulativeHelperText: {
+    fontSize: 11,
+  },
+  milestoneHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  milestoneMonthLabel: {
+    fontSize: 11,
+    letterSpacing: 0.6,
+  },
+  milestoneStatusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  milestoneStatusText: {
+    fontSize: 11,
+  },
+  milestoneBarTrack: {
+    height: 6,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  milestoneBarFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
+  milestoneTargetMarker: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 2,
+    backgroundColor: '#F8FAFC',
+    opacity: 0.75,
+  },
+  milestoneKpiRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  milestoneKpiCell: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  milestoneKpiLabel: {
+    fontSize: 10.5,
+  },
+  milestoneKpiValRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 4,
+    flexWrap: 'wrap',
+  },
+  milestoneKpiVal: {
+    fontSize: 13.5,
+  },
+  milestoneDeltaText: {
+    fontSize: 10.5,
+  },
+  insightsBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+    gap: 6,
+  },
+  insightLineRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+  },
+  insightDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    marginTop: 6,
+    flexShrink: 0,
+  },
+  insightLineText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  historyStripScroll: {
+    gap: 7,
+  },
+  historyPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  historyPillText: {
+    fontSize: 11.5,
   },
 });

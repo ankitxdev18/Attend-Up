@@ -19,6 +19,8 @@ import type { DrawerNavigationProp } from '@react-navigation/drawer';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as Haptics from 'expo-haptics';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -27,6 +29,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ChevronRight,
   Edit3,
   LayoutGrid,
   MoreVertical,
@@ -215,7 +218,8 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
 
   const {
-    subjects,
+    activeSubjects: subjects,
+    archivedSubjects,
     records,
     settings,
     palette,
@@ -226,6 +230,8 @@ export function HomeScreen() {
     markDayStatus,
     bulkMarkDate,
     deleteSubject,
+    archiveSubject,
+    unarchiveSubject,
     reorderSubject,
     saveSubject,
     showToast,
@@ -236,6 +242,8 @@ export function HomeScreen() {
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [filterMode, setFilterMode] = useState<SubjectFilterMode>('all');
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [sortFilterOpen, setSortFilterOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [formVisible, setFormVisible] = useState(false);
@@ -326,6 +334,37 @@ export function HomeScreen() {
     setFormVisible(true);
   };
 
+  const archivedCardsData = useMemo(() => {
+    const bySubject = new Map<string, typeof records>();
+    for (const r of records) {
+      const list = bySubject.get(r.subjectId);
+      if (list) list.push(r);
+      else bySubject.set(r.subjectId, [r]);
+    }
+    return archivedSubjects.map((subject) => {
+      const subRecords = bySubject.get(subject.id) ?? [];
+      const stats = computeAttendanceStats(subRecords, subject.targetPercentage);
+      return { subject, stats };
+    });
+  }, [archivedSubjects, records]);
+
+  const handleConfirmArchive = (subject: Subject) => {
+    setActionSubject(null);
+    Alert.alert(
+      `Archive ${subject.name}?`,
+      'It will move to Archived Semesters in read-only mode so past records stay safe.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Archive',
+          onPress: () => {
+            void archiveSubject(subject.id);
+          },
+        },
+      ]
+    );
+  };
+
   const handleConfirmDelete = (subject: Subject) => {
     setActionSubject(null);
     if (subjects.length <= 1) {
@@ -395,11 +434,15 @@ export function HomeScreen() {
     return best;
   }, [subjects, records]);
 
+  const isSemesterMode = settings.trackingMode !== 'subject';
+  const unitSingular = isSemesterMode ? 'semester' : 'subject';
+  const unitPlural = isSemesterMode ? 'semesters' : 'subjects';
+
   const heroSubline = hasAnyCounted
     ? overallPercentage >= 75
-      ? 'All subjects on track'
+      ? `All ${unitPlural} on track`
       : 'Below 75% target'
-    : `${subjects.length} ${subjects.length === 1 ? 'subject' : 'subjects'} ready`;
+    : `${subjects.length} ${subjects.length === 1 ? unitSingular : unitPlural} ready`;
 
   const rowIconColor = palette.isDark
     ? BRAND_COLORS.iconMonochrome
@@ -430,9 +473,11 @@ export function HomeScreen() {
               </Pressable>
 
               <Pressable
-                onPress={() => setSortFilterOpen(true)}
+                onPress={() => setSwitcherOpen(true)}
                 style={styles.brandTrigger}
-                accessibilityLabel="Sort and filter subjects"
+                accessibilityLabel={
+                  isSemesterMode ? 'Quick semester switcher' : 'Quick subject switcher'
+                }
               >
                 <Text
                   style={[
@@ -880,7 +925,7 @@ export function HomeScreen() {
                         },
                       ]}
                     >
-                      Subjects ({subjectCardsData.length})
+                      {isSemesterMode ? 'Semesters' : 'Subjects'} ({subjectCardsData.length})
                     </Text>
                     {filterMode !== 'all' ? (
                       <Pressable
@@ -939,7 +984,7 @@ export function HomeScreen() {
                       },
                     ]}
                   >
-                    Add your first subject to unlock live attendance %, bunk predictions, and home widgets.
+                    Add your first {unitSingular} to unlock live attendance %, bunk predictions, and home widgets.
                   </Text>
                   <TactilePressable
                     onPress={handleOpenAdd}
@@ -954,7 +999,7 @@ export function HomeScreen() {
                         { color: '#050608', fontFamily: FONT_FAMILIES.sansBold },
                       ]}
                     >
-                      Add Your First Subject
+                      {isSemesterMode ? 'Add Your First Semester' : 'Add Your First Subject'}
                     </Text>
                   </TactilePressable>
                 </View>
@@ -999,6 +1044,128 @@ export function HomeScreen() {
                 onOpenMenu={handleOpenActionMenu}
               />
             )}
+            ListFooterComponent={
+              archivedCardsData.length > 0 && !query.trim() ? (
+                <LiquidGlassCard borderRadius={22} style={styles.archivedSectionCard}>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setArchivedOpen((v) => !v);
+                    }}
+                    style={styles.archivedHeaderRow}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Archived ${isSemesterMode ? 'Semesters' : 'Subjects'} (${archivedCardsData.length})`}
+                  >
+                    <View style={styles.archivedHeaderLeft}>
+                      <Archive size={16} color={palette.textSecondary} />
+                      <Text
+                        style={[
+                          styles.archivedHeaderTitle,
+                          {
+                            color: palette.textSecondary,
+                            fontFamily: FONT_FAMILIES.sansBold,
+                          },
+                        ]}
+                      >
+                        Archived {isSemesterMode ? 'Semesters' : 'Subjects'} ({archivedCardsData.length})
+                      </Text>
+                    </View>
+                    {archivedOpen ? (
+                      <ChevronDown size={17} color={palette.textMuted} />
+                    ) : (
+                      <ChevronRight size={17} color={palette.textMuted} />
+                    )}
+                  </Pressable>
+
+                  {archivedOpen ? (
+                    <View style={styles.archivedListWrap}>
+                      {archivedCardsData.map(({ subject, stats }) => (
+                        <View
+                          key={`arch-${subject.id}`}
+                          style={[
+                            styles.archivedItemRow,
+                            {
+                              backgroundColor: palette.control,
+                              borderColor: palette.border,
+                            },
+                          ]}
+                        >
+                          <Pressable
+                            onPress={() => handleOpenSubject(subject.id)}
+                            style={styles.archivedItemLeft}
+                          >
+                            <View style={styles.archivedItemTitleRow}>
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.archivedItemName,
+                                  {
+                                    color: palette.textPrimary,
+                                    fontFamily: FONT_FAMILIES.sansBold,
+                                  },
+                                ]}
+                              >
+                                {subject.name}
+                              </Text>
+                              <View style={styles.archivedBadge}>
+                                <Text
+                                  style={[
+                                    styles.archivedBadgeText,
+                                    { fontFamily: FONT_FAMILIES.sansSemiBold },
+                                  ]}
+                                >
+                                  Archived
+                                </Text>
+                              </View>
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.archivedItemSub,
+                                TABULAR_NUMS,
+                                {
+                                  color: palette.textMuted,
+                                  fontFamily: FONT_FAMILIES.monoMedium,
+                                },
+                              ]}
+                            >
+                              {stats.totalCounted > 0
+                                ? `${stats.percentage.toFixed(1)}% · ${stats.countsSummary}`
+                                : 'No classes logged'}
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() => void unarchiveSubject(subject.id)}
+                            style={[
+                              styles.unarchiveBtn,
+                              {
+                                backgroundColor: BRAND_COLORS.tintBg,
+                                borderColor: BRAND_COLORS.tintBorder,
+                              },
+                            ]}
+                            accessibilityLabel={`Unarchive ${subject.name}`}
+                          >
+                            <ArchiveRestore size={14} color={BRAND_COLORS.bright} />
+                            <Text
+                              style={[
+                                styles.unarchiveText,
+                                {
+                                  color: BRAND_COLORS.bright,
+                                  fontFamily: FONT_FAMILIES.sansSemiBold,
+                                },
+                              ]}
+                            >
+                              Unarchive
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </LiquidGlassCard>
+              ) : undefined
+            }
           />
 
           {/* Dim backdrop when search is focused or active to prevent bleed-through */}
@@ -1247,7 +1414,129 @@ export function HomeScreen() {
         </KeyboardAvoidingView>
       </SafeAreaView>
 
-      {/* Sort & Filter Sheet Modal (AttendUp ⌄) */}
+      {/* Quick Semester/Subject Switcher Modal (AttendUp ⌄) */}
+      <Modal
+        visible={switcherOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSwitcherOpen(false)}
+      >
+        <Pressable
+          style={styles.switcherOverlay}
+          onPress={() => setSwitcherOpen(false)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={[
+              styles.switcherCard,
+              {
+                backgroundColor: isDark ? '#0D1014' : '#FFFFFF',
+                borderColor: isDark ? 'rgba(52, 211, 153, 0.30)' : palette.border,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.switcherTitle,
+                HEADING_STYLE,
+                { color: palette.textSecondary, fontFamily: FONT_FAMILIES.sansBold },
+              ]}
+            >
+              {isSemesterMode ? 'Switch Semester' : 'Switch Subject'}
+            </Text>
+
+            <ScrollView
+              style={styles.switcherScroll}
+              showsVerticalScrollIndicator={false}
+            >
+              {subjectCardsData.map(({ subject, stats }) => {
+                const onTrack =
+                  stats.totalCounted === 0 || stats.percentage >= subject.targetPercentage;
+                const pctColor =
+                  stats.totalCounted === 0
+                    ? palette.textMuted
+                    : onTrack
+                      ? BRAND_COLORS.bright
+                      : SEMANTIC_COLORS.absent;
+                return (
+                  <Pressable
+                    key={`sw-${subject.id}`}
+                    onPress={() => {
+                      setSwitcherOpen(false);
+                      handleOpenSubject(subject.id);
+                    }}
+                    style={[
+                      styles.switcherRow,
+                      {
+                        backgroundColor: palette.control,
+                        borderColor: palette.border,
+                      },
+                    ]}
+                  >
+                    <View style={styles.switcherRowLeft}>
+                      <View
+                        style={[
+                          styles.todayChipDot,
+                          { backgroundColor: subject.color },
+                        ]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.switcherRowName,
+                          {
+                            color: palette.textPrimary,
+                            fontFamily: FONT_FAMILIES.sansSemiBold,
+                          },
+                        ]}
+                      >
+                        {subject.name}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.switcherRowPct,
+                        TABULAR_NUMS,
+                        { color: pctColor, fontFamily: FONT_FAMILIES.monoBold },
+                      ]}
+                    >
+                      {stats.totalCounted > 0
+                        ? `${stats.percentage.toFixed(1)}%`
+                        : '—'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <Pressable
+              onPress={() => {
+                setSwitcherOpen(false);
+                handleOpenAdd();
+              }}
+              style={[
+                styles.switcherAddBtn,
+                {
+                  backgroundColor: BRAND_COLORS.tintBg,
+                  borderColor: BRAND_COLORS.tintBorder,
+                },
+              ]}
+            >
+              <Plus size={16} color={BRAND_COLORS.bright} />
+              <Text
+                style={[
+                  styles.switcherAddText,
+                  { color: BRAND_COLORS.bright, fontFamily: FONT_FAMILIES.sansBold },
+                ]}
+              >
+                {isSemesterMode ? 'New Semester' : 'New Subject'}
+              </Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Sort & Filter Sheet Modal */}
       <Modal
         visible={sortFilterOpen}
         transparent
@@ -1274,6 +1563,27 @@ export function HomeScreen() {
             >
               Sort & filter subjects
             </Text>
+
+            <Pressable
+              onPress={() => {
+                setOverflowOpen(false);
+                setSortFilterOpen(true);
+              }}
+              style={[
+                styles.sheetRow,
+                { backgroundColor: palette.control, borderColor: palette.border },
+              ]}
+            >
+              <ArrowDown size={18} color={palette.textPrimary} />
+              <Text
+                style={[
+                  styles.sheetRowText,
+                  { color: palette.textPrimary, fontFamily: FONT_FAMILIES.sansSemiBold },
+                ]}
+              >
+                Sort & Filter
+              </Text>
+            </Pressable>
 
             <Text
               style={[
@@ -1320,6 +1630,27 @@ export function HomeScreen() {
                 );
               })}
             </View>
+
+            <Pressable
+              onPress={() => {
+                setOverflowOpen(false);
+                setSortFilterOpen(true);
+              }}
+              style={[
+                styles.sheetRow,
+                { backgroundColor: palette.control, borderColor: palette.border },
+              ]}
+            >
+              <ArrowDown size={18} color={palette.textPrimary} />
+              <Text
+                style={[
+                  styles.sheetRowText,
+                  { color: palette.textPrimary, fontFamily: FONT_FAMILIES.sansSemiBold },
+                ]}
+              >
+                Sort & Filter
+              </Text>
+            </Pressable>
 
             <Text
               style={[
@@ -1437,6 +1768,27 @@ export function HomeScreen() {
                 ]}
               >
                 Set All Absent Today
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                setOverflowOpen(false);
+                setSortFilterOpen(true);
+              }}
+              style={[
+                styles.sheetRow,
+                { backgroundColor: palette.control, borderColor: palette.border },
+              ]}
+            >
+              <ArrowDown size={18} color={palette.textPrimary} />
+              <Text
+                style={[
+                  styles.sheetRowText,
+                  { color: palette.textPrimary, fontFamily: FONT_FAMILIES.sansSemiBold },
+                ]}
+              >
+                Sort & Filter
               </Text>
             </Pressable>
 
@@ -1695,6 +2047,24 @@ export function HomeScreen() {
                   </Text>
                 </Pressable>
               </View>
+
+              <Pressable
+                onPress={() => handleConfirmArchive(actionSubject)}
+                style={[
+                  styles.sheetRow,
+                  { backgroundColor: palette.control, borderColor: palette.border },
+                ]}
+              >
+                <Archive size={18} color={palette.textPrimary} />
+                <Text
+                  style={[
+                    styles.sheetRowText,
+                    { color: palette.textPrimary, fontFamily: FONT_FAMILIES.sansSemiBold },
+                  ]}
+                >
+                  {isSemesterMode ? 'Archive Semester' : 'Archive Subject'}
+                </Text>
+              </Pressable>
 
               <Pressable
                 onPress={() => handleConfirmDelete(actionSubject)}
@@ -2230,5 +2600,137 @@ const styles = StyleSheet.create({
   updateBannerText: {
     fontSize: 12.5,
     flexShrink: 1,
+  },
+  switcherOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(5, 6, 8, 0.86)',
+    justifyContent: 'flex-start',
+    paddingTop: 84,
+    paddingHorizontal: 16,
+  },
+  switcherCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 16,
+    gap: 10,
+    maxHeight: 380,
+  },
+  switcherTitle: {
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  switcherScroll: {
+    maxHeight: 230,
+  },
+  switcherRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    marginBottom: 8,
+  },
+  switcherRowLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 8,
+  },
+  switcherRowName: {
+    fontSize: 14,
+    flexShrink: 1,
+  },
+  switcherRowPct: {
+    fontSize: 13,
+  },
+  switcherAddBtn: {
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  switcherAddText: {
+    fontSize: 13.5,
+  },
+  archivedSectionCard: {
+    marginTop: 6,
+    padding: 14,
+    borderWidth: 1,
+  },
+  archivedHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  archivedHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  archivedHeaderTitle: {
+    fontSize: 13,
+  },
+  archivedListWrap: {
+    marginTop: 12,
+    gap: 8,
+  },
+  archivedItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  archivedItemLeft: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  archivedItemTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  archivedItemName: {
+    fontSize: 14,
+    flexShrink: 1,
+  },
+  archivedBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(148, 163, 184, 0.16)',
+  },
+  archivedBadgeText: {
+    fontSize: 10,
+    color: '#94A3B8',
+  },
+  archivedItemSub: {
+    fontSize: 11.5,
+  },
+  unarchiveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    height: 32,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  unarchiveText: {
+    fontSize: 11.5,
   },
 });

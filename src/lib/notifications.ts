@@ -160,7 +160,7 @@ export async function handleNotificationResponse(
     const status = action === ACTION_MARK_PRESENT ? 'present' : 'absent';
     const todayISO = formatDateISO(new Date());
     const settings = await getAppSettings();
-    const subjects = await getAllSubjects();
+    const subjects = (await getAllSubjects()).filter((s) => !s.archived);
 
     const dataSubjectIds = response.notification.request.content.data?.subjectIds;
     const preferredIds = Array.isArray(dataSubjectIds)

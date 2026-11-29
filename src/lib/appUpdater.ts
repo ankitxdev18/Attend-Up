@@ -1,5 +1,4 @@
 import { Linking, Platform } from 'react-native';
-import * as Application from 'expo-application';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
@@ -41,11 +40,8 @@ export function isExpoGoRuntime(): boolean {
 }
 
 export function getInstalledVersion(): string {
-  const raw =
-    Application.nativeApplicationVersion ??
-    Constants.expoConfig?.version ??
-    '1.0.1';
-  return raw.replace(/^v/i, '').trim() || '1.0.1';
+  const raw = Constants.expoConfig?.version ?? '1.0.10';
+  return raw.replace(/^v/i, '').trim() || '1.0.10';
 }
 
 function parseSemver(version: string): [number, number, number] {

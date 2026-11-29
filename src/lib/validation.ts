@@ -215,6 +215,7 @@ export function validateBackupPayload(raw: unknown): ValidatedBackupPayload {
       order: Number.isFinite(Number(item.order)) ? Number(item.order) : i,
       autoMarkSundays: Boolean(item.autoMarkSundays ?? true),
       scheduleDays,
+      archived: Boolean(item.archived ?? false),
       createdAt: Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : Date.now(),
     });
   }

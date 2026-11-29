@@ -2,7 +2,7 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 
 export type HomeStackParamList = {
   HomeDashboard: undefined;
-  SubjectDetail: { subjectId: string; openSimulator?: boolean };
+  SubjectDetail: { subjectId: string; openSimulator?: boolean; initialDate?: string };
 };
 
 export type RootDrawerParamList = {

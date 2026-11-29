@@ -45,7 +45,7 @@ const DATE_PILL_GAP = 8;
 
 export function QuickAttendanceScreen() {
   const drawerNav = useNavigation<DrawerNavigationProp<RootDrawerParamList>>();
-  const { subjects, records, palette, markDayStatus, bulkMarkDate, showToast } =
+  const { activeSubjects: subjects, records, palette, markDayStatus, bulkMarkDate, showToast } =
     useAttendance();
 
   const todayISO = formatDateISO(new Date());

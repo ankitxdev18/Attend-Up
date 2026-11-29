@@ -45,8 +45,23 @@ function SubjectFormBody({
   editingSubject: Subject | null;
   onClose: () => void;
 }) {
-  const { palette, isDark, saveSubject, showToast } = useAttendance();
-  const [name, setName] = useState(editingSubject?.name ?? '');
+  const { palette, isDark, subjects, settings, saveSubject, showToast } = useAttendance();
+  const isSemesterMode = settings.trackingMode !== 'subject';
+  const [name, setName] = useState(() => {
+    if (editingSubject?.name) return editingSubject.name;
+    if (!editingSubject && isSemesterMode) {
+      let maxNum = 0;
+      for (const s of subjects) {
+        const m = /^Semester[-\s]?(\d+)$/i.exec(s.name.trim());
+        if (m) {
+          const n = Number.parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+      }
+      if (maxNum > 0) return `Semester-${maxNum + 1}`;
+    }
+    return '';
+  });
   const [target, setTarget] = useState(
     String(editingSubject?.targetPercentage ?? 75)
   );
@@ -85,7 +100,16 @@ function SubjectFormBody({
         autoMarkSundays,
         scheduleDays,
       });
-      showToast(editingSubject ? 'Subject updated' : 'Subject added', 'success');
+      showToast(
+        editingSubject
+          ? isSemesterMode
+            ? 'Semester updated'
+            : 'Subject updated'
+          : isSemesterMode
+            ? 'Semester added'
+            : 'Subject added',
+        'success'
+      );
       onClose();
     } catch (err) {
       if (err instanceof ValidationError) {
@@ -123,7 +147,13 @@ function SubjectFormBody({
               { color: palette.textPrimary, fontFamily: FONT_FAMILIES.sansBold },
             ]}
           >
-            {editingSubject ? 'Edit subject' : 'Add subject'}
+            {editingSubject
+              ? isSemesterMode
+                ? 'Edit semester'
+                : 'Edit subject'
+              : isSemesterMode
+                ? 'Add semester'
+                : 'Add subject'}
           </Text>
           <Pressable
             onPress={onClose}
@@ -139,13 +169,13 @@ function SubjectFormBody({
             { color: palette.textSecondary, fontFamily: FONT_FAMILIES.sansSemiBold },
           ]}
         >
-          Subject name
+          {isSemesterMode ? 'Semester name' : 'Subject name'}
         </Text>
         <TextInput
           value={name}
           onChangeText={setName}
           maxLength={40}
-          placeholder="e.g. Operating Systems"
+          placeholder={isSemesterMode ? 'e.g. Semester-4' : 'e.g. Operating Systems'}
           placeholderTextColor={palette.textMuted}
           style={[
             styles.input,

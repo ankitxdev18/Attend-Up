@@ -45,13 +45,14 @@ const FILTER_CHIPS: { key: FilterChipKey; label: string }[] = [
   { key: 'half_day', label: 'Half Day' },
   { key: 'holiday', label: 'Holiday' },
   { key: 'leave', label: 'Leave' },
-  { key: 'has_note', label: 'Has Note' },
+  { key: 'has_note', label: 'Notes' },
 ];
 
 export function SearchAttendanceScreen() {
   const drawerNav = useNavigation<DrawerNavigationProp<RootDrawerParamList>>();
   const route = useRoute<RouteProp<RootDrawerParamList, 'SearchAttendance'>>();
-  const { subjects, records, palette, openRecordEditor } = useAttendance();
+  const { subjects, records, settings, palette } = useAttendance();
+  const isSemesterMode = settings.trackingMode !== 'subject';
 
   const [filterChip, setFilterChip] = useState<FilterChipKey>('all');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
@@ -149,7 +150,11 @@ export function SearchAttendanceScreen() {
         <TextInput
           value={keyword}
           onChangeText={setKeyword}
-          placeholder="Search notes, dates, shifts..."
+          placeholder={
+            isSemesterMode
+              ? 'Search notes, dates, or semesters...'
+              : 'Search notes, dates, or subjects...'
+          }
           placeholderTextColor={palette.textMuted}
           style={[
             styles.searchInput,
@@ -240,7 +245,7 @@ export function SearchAttendanceScreen() {
                 },
               ]}
             >
-              All Subjects
+              {isSemesterMode ? 'All Semesters' : 'All Subjects'}
             </Text>
           </Pressable>
           {subjects.map((sub) => {
@@ -328,7 +333,12 @@ export function SearchAttendanceScreen() {
           const meta = item.status ? STATUS_META[item.status] : null;
           return (
             <Pressable
-              onPress={() => openRecordEditor(item.subjectId, item.date)}
+              onPress={() =>
+                drawerNav.navigate('HomeStack', {
+                  screen: 'SubjectDetail',
+                  params: { subjectId: item.subjectId, initialDate: item.date },
+                })
+              }
               style={[
                 styles.resultRow,
                 { backgroundColor: palette.card, borderColor: palette.border },

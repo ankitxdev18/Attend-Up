@@ -11,6 +11,8 @@ export type ShiftType = 'Morning' | 'Regular' | 'Evening' | 'Lab' | '';
 
 export type WidgetStyle = 'heatmap' | 'calendar';
 
+export type TrackingMode = 'semester' | 'subject';
+
 export interface Subject {
   id: string;
   name: string;
@@ -19,6 +21,7 @@ export interface Subject {
   order: number;
   autoMarkSundays: boolean;
   scheduleDays: number[]; // JS weekday indices 0 (Sun) - 6 (Sat)
+  archived?: boolean;
   createdAt: number;
 }
 
@@ -50,6 +53,7 @@ export interface AppSettings {
   lastUpdateCheckAt: number;
   dismissedVersion: string;
   notifiedUpdateVersion?: string;
+  trackingMode?: TrackingMode;
 }
 
 export interface SafetySnapshot {

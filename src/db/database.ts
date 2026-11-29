@@ -31,6 +31,13 @@ export class AttendanceLockedError extends Error {
   }
 }
 
+export class ArchivedSubjectError extends Error {
+  constructor(message = 'Archived semesters are read-only. Unarchive to edit.') {
+    super(message);
+    this.name = 'ArchivedSubjectError';
+  }
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'app',
   lockAttendance: false,
@@ -48,6 +55,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastUpdateCheckAt: 0,
   dismissedVersion: '',
   notifiedUpdateVersion: '',
+  trackingMode: 'semester',
 };
 
 const MAX_SAFETY_SNAPSHOTS = 15;
@@ -92,6 +100,7 @@ export async function initDatabase(): Promise<void> {
         sortOrder INTEGER NOT NULL DEFAULT 0,
         autoMarkSundays INTEGER NOT NULL DEFAULT 1,
         scheduleDays TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+        archived INTEGER NOT NULL DEFAULT 0,
         createdAt INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS records (
@@ -124,7 +133,8 @@ export async function initDatabase(): Promise<void> {
         semesterEndDate TEXT NOT NULL DEFAULT '',
         lastUpdateCheckAt INTEGER NOT NULL DEFAULT 0,
         dismissedVersion TEXT NOT NULL DEFAULT '',
-        notifiedUpdateVersion TEXT NOT NULL DEFAULT ''
+        notifiedUpdateVersion TEXT NOT NULL DEFAULT '',
+        trackingMode TEXT NOT NULL DEFAULT 'semester'
       );
       CREATE TABLE IF NOT EXISTS snapshots (
         id TEXT PRIMARY KEY NOT NULL,
@@ -177,12 +187,22 @@ export async function initDatabase(): Promise<void> {
         `ALTER TABLE settings ADD COLUMN notifiedUpdateVersion TEXT NOT NULL DEFAULT '';`
       );
     }
+    if (!colNames.has('trackingMode')) {
+      await db.execAsync(
+        `ALTER TABLE settings ADD COLUMN trackingMode TEXT NOT NULL DEFAULT 'semester';`
+      );
+    }
 
     const subCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(subjects)');
     const subColNames = new Set(subCols.map((c) => c.name));
     if (!subColNames.has('scheduleDays')) {
       await db.execAsync(
         `ALTER TABLE subjects ADD COLUMN scheduleDays TEXT NOT NULL DEFAULT '[1,2,3,4,5]';`
+      );
+    }
+    if (!subColNames.has('archived')) {
+      await db.execAsync(
+        `ALTER TABLE subjects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;`
       );
     }
 
@@ -262,6 +282,7 @@ export async function getAllSubjects(): Promise<Subject[]> {
     sortOrder: number;
     autoMarkSundays: number;
     scheduleDays: string;
+    archived?: number;
     createdAt: number;
   }>('SELECT * FROM subjects ORDER BY sortOrder ASC, createdAt ASC');
 
@@ -273,6 +294,7 @@ export async function getAllSubjects(): Promise<Subject[]> {
     order: r.sortOrder,
     autoMarkSundays: Boolean(r.autoMarkSundays),
     scheduleDays: parseScheduleDays(r.scheduleDays),
+    archived: Boolean(r.archived),
     createdAt: r.createdAt,
   }));
 }
@@ -323,6 +345,7 @@ export async function getAppSettings(): Promise<AppSettings> {
     lastUpdateCheckAt: number;
     dismissedVersion: string;
     notifiedUpdateVersion?: string;
+    trackingMode?: string;
   }>('SELECT * FROM settings WHERE id = ?', ['app']);
 
   if (!row) return DEFAULT_SETTINGS;
@@ -343,6 +366,7 @@ export async function getAppSettings(): Promise<AppSettings> {
     lastUpdateCheckAt: Number(row.lastUpdateCheckAt) || 0,
     dismissedVersion: row.dismissedVersion || '',
     notifiedUpdateVersion: row.notifiedUpdateVersion || '',
+    trackingMode: row.trackingMode === 'subject' ? 'subject' : 'semester',
   };
 }
 
@@ -364,7 +388,7 @@ export async function updateAppSettings(patch: Partial<AppSettings>): Promise<Ap
          reminderTime = ?, reminderSubjectIds = ?, widgetSubjectId = ?,
          widgetStyle = ?, widgetMonth = ?, pinHash = ?, lastBackupAt = ?,
          semesterEndDate = ?, lastUpdateCheckAt = ?, dismissedVersion = ?,
-         notifiedUpdateVersion = ?
+         notifiedUpdateVersion = ?, trackingMode = ?
      WHERE id = 'app'`,
     [
       next.lockAttendance ? 1 : 0,
@@ -382,6 +406,7 @@ export async function updateAppSettings(patch: Partial<AppSettings>): Promise<Ap
       Number(next.lastUpdateCheckAt) || 0,
       next.dismissedVersion ?? '',
       next.notifiedUpdateVersion ?? '',
+      next.trackingMode === 'subject' ? 'subject' : 'semester',
     ]
   );
   return next;
@@ -500,6 +525,33 @@ async function assertAttendanceUnlockedForDate(date: string): Promise<void> {
   }
 }
 
+async function assertSubjectNotArchived(subjectId: string): Promise<void> {
+  const db = getDb();
+  const row = await db.getFirstAsync<{ archived?: number }>(
+    'SELECT archived FROM subjects WHERE id = ?',
+    [subjectId]
+  );
+  if (row?.archived) {
+    throw new ArchivedSubjectError();
+  }
+}
+
+export async function setSubjectArchived(
+  subjectId: string,
+  archived: boolean
+): Promise<SafetySnapshot> {
+  await initDatabase();
+  const db = getDb();
+  const snapshot = await createSafetySnapshot(
+    archived ? 'Before archiving semester' : 'Before unarchiving semester'
+  );
+  await db.runAsync('UPDATE subjects SET archived = ? WHERE id = ?', [
+    archived ? 1 : 0,
+    subjectId,
+  ]);
+  return snapshot;
+}
+
 export async function setSubjectDayStatus(
   subjectId: string,
   date: string,
@@ -508,6 +560,7 @@ export async function setSubjectDayStatus(
   await initDatabase();
   const validDate = validateDateISO(date);
   const validStatus = validateStatus(status);
+  await assertSubjectNotArchived(subjectId);
   await assertAttendanceUnlockedForDate(validDate);
 
   const db = getDb();
@@ -559,6 +612,7 @@ export async function upsertAttendanceRecord(
   const validShift = validateShift(record.shift || '');
   const validNote = validateNote(record.note || '');
 
+  await assertSubjectNotArchived(record.subjectId);
   await assertAttendanceUnlockedForDate(validDate);
 
   const db = getDb();
@@ -609,6 +663,7 @@ export async function saveDateNote(
   const validDate = validateDateISO(date);
   const validNote = validateNote(note);
 
+  await assertSubjectNotArchived(subjectId);
   await assertAttendanceUnlockedForDate(validDate);
 
   const db = getDb();
@@ -657,11 +712,44 @@ export async function saveDateNote(
 export async function createSafetySnapshot(reason: string): Promise<SafetySnapshot> {
   await initDatabase();
   const db = getDb();
-  const [subjects, records, settings] = await Promise.all([
+  const [subjects, records, settings, latestRow] = await Promise.all([
     getAllSubjects(),
     getAllRecords(),
     getAppSettings(),
+    db.getFirstAsync<{
+      id: string;
+      createdAt: number;
+      reason: string;
+      payloadJson: string;
+    }>('SELECT * FROM snapshots ORDER BY createdAt DESC LIMIT 1'),
   ]);
+
+  if (latestRow && Date.now() - latestRow.createdAt < 5 * 60 * 1000) {
+    try {
+      const parsed = JSON.parse(latestRow.payloadJson) as {
+        subjects?: unknown[];
+        records?: unknown[];
+        settings?: AppSettings;
+      };
+      if (
+        Array.isArray(parsed.subjects) &&
+        Array.isArray(parsed.records) &&
+        parsed.subjects.length === subjects.length &&
+        parsed.records.length === records.length
+      ) {
+        return {
+          id: latestRow.id,
+          createdAt: latestRow.createdAt,
+          reason: latestRow.reason,
+          subjects,
+          records,
+          settings: parsed.settings ?? settings,
+        };
+      }
+    } catch {
+      // Fall through and create a fresh snapshot if parsing fails.
+    }
+  }
 
   const snapshot: SafetySnapshot = {
     id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -714,8 +802,8 @@ async function applyValidatedStateInTransaction(payload: {
 
     for (const s of payload.subjects) {
       await db.runAsync(
-        `INSERT INTO subjects (id, name, targetPercentage, color, sortOrder, autoMarkSundays, scheduleDays, createdAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO subjects (id, name, targetPercentage, color, sortOrder, autoMarkSundays, scheduleDays, archived, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           s.id,
           s.name,
@@ -724,6 +812,7 @@ async function applyValidatedStateInTransaction(payload: {
           s.order,
           s.autoMarkSundays ? 1 : 0,
           JSON.stringify(s.scheduleDays ?? [1, 2, 3, 4, 5]),
+          s.archived ? 1 : 0,
           s.createdAt,
         ]
       );
@@ -871,8 +960,8 @@ async function upsertDayStatusesInTransaction(
 export async function bulkSetAllStatusForDate(
   date: string,
   status: Exclude<AttendanceStatus, null>,
-  reason: string
-): Promise<SafetySnapshot> {
+  _reason: string
+): Promise<SafetySnapshot | null> {
   await initDatabase();
   const validDate = validateDateISO(date);
   const validStatus = validateStatus(status);
@@ -880,14 +969,13 @@ export async function bulkSetAllStatusForDate(
     throw new Error('Status is required for bulk update.');
   }
   await assertAttendanceUnlockedForDate(validDate);
-  const snapshot = await createSafetySnapshot(reason);
-  const subjects = await getAllSubjects();
+  const subjects = (await getAllSubjects()).filter((s) => !s.archived);
   await upsertDayStatusesInTransaction(
     subjects.map((s) => s.id),
     [validDate],
     validStatus
   );
-  return snapshot;
+  return null;
 }
 
 export async function bulkSetSubjectsDayStatus(
@@ -900,7 +988,12 @@ export async function bulkSetSubjectsDayStatus(
   const validStatus = validateStatus(status);
   await assertAttendanceUnlockedForDate(validDate);
   if (subjectIds.length === 0) return;
-  await upsertDayStatusesInTransaction(subjectIds, [validDate], validStatus);
+  const activeIds = new Set(
+    (await getAllSubjects()).filter((s) => !s.archived).map((s) => s.id)
+  );
+  const targetIds = subjectIds.filter((id) => activeIds.has(id));
+  if (targetIds.length === 0) return;
+  await upsertDayStatusesInTransaction(targetIds, [validDate], validStatus);
 }
 
 export async function bulkSetSubjectDatesStatus(
@@ -910,6 +1003,7 @@ export async function bulkSetSubjectDatesStatus(
   reason: string
 ): Promise<SafetySnapshot> {
   await initDatabase();
+  await assertSubjectNotArchived(subjectId);
   const validStatus = validateStatus(status);
   if (!validStatus) {
     throw new Error('Status is required for bulk update.');

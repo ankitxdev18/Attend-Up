@@ -68,8 +68,10 @@ function RecordEditorBody({
   const todayISO = formatDateISO(new Date());
   const isToday = date === todayISO;
   const isFutureDate = date > todayISO;
+  const isArchived = Boolean(targetSubject?.archived);
   const isLockedOtherDay = Boolean(lockAttendance && !isToday);
-  const isReadOnly = isFutureDate || isLockedOtherDay;
+  const isReadOnly = isFutureDate || isLockedOtherDay || isArchived;
+  const isMutationBlocked = isFutureDate || isArchived;
 
   useEffect(() => {
     if (preferNote && existingRecord?.note?.trim() && !isReadOnly) {
@@ -82,8 +84,11 @@ function RecordEditorBody({
   }, [preferNote, existingRecord?.note, isReadOnly]);
 
   const handleSelectStatus = async (next: Exclude<AttendanceStatus, null>) => {
-    if (isFutureDate) {
-      showToast('Future dates cannot be marked yet.', 'info');
+    if (isMutationBlocked) {
+      showToast(
+        isArchived ? 'Archived semesters are read-only.' : 'Future dates cannot be marked yet.',
+        'info'
+      );
       return;
     }
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -91,7 +96,7 @@ function RecordEditorBody({
   };
 
   const adjustOt = async (delta: number) => {
-    if (isFutureDate) return;
+    if (isMutationBlocked) return;
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setOvertimeHours((prev) => {
       const next = Math.round((prev + delta) * 10) / 10;
@@ -100,7 +105,7 @@ function RecordEditorBody({
   };
 
   const handleSave = async () => {
-    if (saving || isFutureDate) return;
+    if (saving || isMutationBlocked) return;
     if (note.length > 300) {
       showToast('Note cannot exceed 300 characters.', 'error');
       return;
@@ -126,7 +131,7 @@ function RecordEditorBody({
   };
 
   const handleClearEntry = async () => {
-    if (saving || isFutureDate) return;
+    if (saving || isMutationBlocked) return;
     setSaving(true);
     try {
       const ok = await saveFullRecord({
@@ -498,7 +503,7 @@ function RecordEditorBody({
         <View style={styles.noteInputRow}>
           <BottomSheetTextInput
             ref={noteInputRef}
-            editable={!isFutureDate}
+            editable={!isMutationBlocked}
             value={note}
             onChangeText={setNote}
             onFocus={() => {
@@ -523,11 +528,14 @@ function RecordEditorBody({
           />
           <Pressable
             onPress={handleSave}
-            disabled={saving || isFutureDate}
+            disabled={saving || isMutationBlocked}
             accessibilityLabel="Save Note"
             style={[
               styles.saveNoteQuickBtn,
-              { backgroundColor: BRAND_COLORS.primary },
+              {
+                backgroundColor: BRAND_COLORS.primary,
+                opacity: saving || isMutationBlocked ? 0.5 : 1,
+              },
             ]}
           >
             <Check size={16} color="#050608" strokeWidth={2.5} />
@@ -541,12 +549,13 @@ function RecordEditorBody({
         <View style={styles.actionRow}>
           <Pressable
             onPress={handleClearEntry}
-            disabled={saving || isFutureDate}
+            disabled={saving || isMutationBlocked}
             style={[
               styles.clearBtn,
               {
                 backgroundColor: palette.control,
                 borderColor: palette.border,
+                opacity: saving || isMutationBlocked ? 0.5 : 1,
               },
             ]}
           >
@@ -563,12 +572,12 @@ function RecordEditorBody({
 
           <Pressable
             onPress={handleSave}
-            disabled={saving || isFutureDate}
+            disabled={saving || isMutationBlocked}
             style={[
               styles.saveBtn,
               {
                 backgroundColor: BRAND_COLORS.primary,
-                opacity: saving || isFutureDate ? 0.6 : 1,
+                opacity: saving || isMutationBlocked ? 0.5 : 1,
               },
             ]}
           >

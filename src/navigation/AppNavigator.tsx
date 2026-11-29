@@ -72,7 +72,9 @@ function CustomDrawerContent(props: DrawerContentComponentProps) {
     toggleDarkMode,
     subjects,
     records,
+    settings,
   } = useAttendance();
+  const isSemesterMode = settings.trackingMode !== 'subject';
   const activeRouteName = props.state.routes[props.state.index]?.name;
 
   const subjectSummaries = useMemo(() => {
@@ -188,7 +190,7 @@ function CustomDrawerContent(props: DrawerContentComponentProps) {
                 { color: palette.textMuted, fontFamily: FONT_FAMILIES.sansMedium },
               ]}
             >
-              Safe Subjects
+              {isSemesterMode ? 'Safe Semesters' : 'Safe Subjects'}
             </Text>
           </View>
 
@@ -283,7 +285,7 @@ function CustomDrawerContent(props: DrawerContentComponentProps) {
           { color: palette.textMuted, fontFamily: FONT_FAMILIES.sansBold },
         ]}
       >
-        Quick Subject Jump
+        {isSemesterMode ? 'Quick Semester Jump' : 'Quick Subject Jump'}
       </Text>
       <View style={styles.quickJumpList}>
         {subjectSummaries.map(({ subject, stats, isAtRisk }) => {

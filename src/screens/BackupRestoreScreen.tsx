@@ -330,7 +330,7 @@ export function BackupRestoreScreen() {
                   >
                     <View style={styles.snapInfo}>
                       <Text
-                        numberOfLines={1}
+                        numberOfLines={2}
                         style={[styles.snapReason, { color: palette.textPrimary }]}
                       >
                         {snap.reason}
